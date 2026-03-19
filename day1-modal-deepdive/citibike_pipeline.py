@@ -1,16 +1,13 @@
 """
 Citibike Station Heatmap — Modal Fan-Out Pipeline
 
-Processes 13+ years of NYC Citibike trip data in parallel.
+Processes NYC Citibike trip data (2021–2025) in parallel.
 Each container handles one zip file: download → unzip → aggregate → write Parquet.
 
 Demonstrates: .map() fan-out, Modal Volumes, parallelism stats.
 
-Run (subset):
+Run:
   modal run citibike_pipeline.py
-
-Run (full dataset):
-  modal run citibike_pipeline.py -- --full
 
 Check results:
   modal volume ls citibike-results
@@ -37,11 +34,10 @@ MOUNT_PATH = "/mnt/data"
 PARTS_DIR = f"{MOUNT_PATH}/parts"
 
 
+    ## I initially included all of the data, but then narrowed it down to 2021- for this analysis. 
+    ## Leaving this mapping here if I decide to extend to include the observed data later!
 def _normalize_schema(df):
     """Map both pre-2020 and post-2020 Citibike column names to a unified schema."""
-    with image.imports():
-        import polars as pl
-
     col_map = {
         # Pre-2020 variants
         "starttime": "started_at",
@@ -84,7 +80,7 @@ def process_zip(zip_url: str) -> dict:
         import httpx
 
     start = time.time()
-    filename = zip_url.split("/")[-1].replace(".csv", "").replace(".zip", "")
+    filename = Path(zip_url.split("/")[-1]).stem
 
     # Download
     try:
@@ -98,13 +94,11 @@ def process_zip(zip_url: str) -> dict:
     frames = []
     try:
         with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-            csv_names = [
-                n for n in zf.namelist()
-                if n.endswith(".csv") and "__MACOSX" not in n and not n.startswith(".")
-            ]
+            csv_names = [n for n in zf.namelist() if n.endswith(".csv")]
             for name in csv_names:
                 raw = io.BytesIO(zf.read(name))
                 try:
+                    # TIL polars can infer schema. 500 is standard, but this is sanitized, so doubt surprises
                     df = pl.read_csv(raw, infer_schema_length=500, ignore_errors=True)
                 except Exception as e:
                     print(f"  Skipping {name}: {e}")
@@ -245,43 +239,24 @@ def combine_results():
 
 
 @app.local_entrypoint()
-def main(full: bool = False):
-    # This is from Lyft Citibike, publicly available data.
+def main():
+    # Citibike public data: https://s3.amazonaws.com/tripdata
+    # 2021–2023: annual zips. 2024–2025: monthly zips (Citibike switched format in 2024).
     BASE = "https://s3.amazonaws.com/tripdata"
 
-    # Annual files 2013–2023
-    annual_urls = [
-        f"{BASE}/{year}-citibike-tripdata.zip"
-        for year in range(2013, 2024)
-    ]
-
-    # Monthly files 2024–Feb 2026 (Citibike switched to monthly releases in 2024)
-    monthly_urls = []
-    for year in range(2024, 2027):
-        for month in range(1, 13):
-            if year == 2026 and month > 2:
-                break
-            monthly_urls.append(f"{BASE}/{year}{month:02d}-citibike-tripdata.zip")
-
-    all_urls = annual_urls + monthly_urls
-
-    # 2021–2025 dataset (3 annual + 24 monthly = 27 containers)
-    subset_urls = (
+    urls = (
         [f"{BASE}/{year}-citibike-tripdata.zip" for year in range(2021, 2024)] +
         [f"{BASE}/{year}{month:02d}-citibike-tripdata.zip"
          for year in range(2024, 2026) for month in range(1, 13)]
     )
 
-    urls = all_urls if full else subset_urls
-    mode = "FULL" if full else "SUBSET (Jan–Mar 2024)"
-
-    print(f"Mode: {mode}")
     print(f"Processing {len(urls)} zip files via .map() fan-out...")
     print("=" * 60)
 
     wall_start = time.time()
     results = list(process_zip.map(urls, order_outputs=False))
     wall_elapsed = time.time() - wall_start
+
 
     successful = [r for r in results if "error" not in r]
     failed = [r for r in results if "error" in r]

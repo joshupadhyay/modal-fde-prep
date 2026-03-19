@@ -73,10 +73,14 @@ def serve():
             return _not_ready()
         df = _cache["totals"].filter(pl.col("direction") == direction).drop_nulls(["lat", "lng"])
         max_trips = df["trips"].max() or 1
-        points = [
-            [round(r["lat"], 5), round(r["lng"], 5), round(r["trips"] / max_trips, 4)]
-            for r in df.iter_rows(named=True)
-        ]
+        points = (
+            df.select([
+                pl.col("lat").round(5),
+                pl.col("lng").round(5),
+                (pl.col("trips") / max_trips).round(4).alias("intensity"),
+            ])
+            .rows()
+        )
         return {"direction": direction, "max_trips": int(max_trips), "points": points}
 
     @web_app.get("/api/heatmap/weekly")
@@ -95,10 +99,14 @@ def serve():
         if len(df) == 0:
             return {"week": week, "direction": direction, "max_trips": 0, "points": []}
         max_trips = df["trips"].max() or 1
-        points = [
-            [round(r["lat"], 5), round(r["lng"], 5), round(r["trips"] / max_trips, 4)]
-            for r in df.iter_rows(named=True)
-        ]
+        points = (
+            df.select([
+                pl.col("lat").round(5),
+                pl.col("lng").round(5),
+                (pl.col("trips") / max_trips).round(4).alias("intensity"),
+            ])
+            .rows()
+        )
         return {
             "week": week,
             "direction": direction,
@@ -510,9 +518,7 @@ _HTML = """<!DOCTYPE html>
     if (animTimer) { clearInterval(animTimer); animTimer = null; }
   }
 
-  loadAlltime();
-  loadWeeks();
-  loadTop();
+  Promise.all([loadAlltime(), loadWeeks(), loadTop()]);
 </script>
 </body>
 </html>"""
