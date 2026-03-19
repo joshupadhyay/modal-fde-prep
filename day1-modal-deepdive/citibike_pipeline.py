@@ -25,9 +25,11 @@ from pathlib import Path
 
 app = modal.App("citibike-pipeline")
 
+# we define our imports for the image here. 
+# within each Modal function, we can then refer to the desired import with with image.imports()
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("polars", "httpx")
+    .uv_pip_install("polars", "httpx")
 )
 
 volume = modal.Volume.from_name("citibike-results", create_if_missing=True)
@@ -37,7 +39,8 @@ PARTS_DIR = f"{MOUNT_PATH}/parts"
 
 def _normalize_schema(df):
     """Map both pre-2020 and post-2020 Citibike column names to a unified schema."""
-    import polars as pl
+    with image.imports():
+        import polars as pl
 
     col_map = {
         # Pre-2020 variants
@@ -75,8 +78,10 @@ def _normalize_schema(df):
 @app.function(image=image, timeout=600, volumes={MOUNT_PATH: volume}, cpu=8, memory=16384)
 def process_zip(zip_url: str) -> dict:
     """Download and process a single Citibike zip file into a Parquet part."""
-    import polars as pl
-    import httpx
+
+    with image.imports():
+        import polars as pl
+        import httpx
 
     start = time.time()
     filename = zip_url.split("/")[-1].replace(".csv", "").replace(".zip", "")
@@ -188,7 +193,8 @@ def process_zip(zip_url: str) -> dict:
 @app.function(image=image, timeout=600, volumes={MOUNT_PATH: volume})
 def combine_results():
     """Merge all per-file Parquet parts into combined files."""
-    import polars as pl
+    with image.imports():
+        import polars as pl
 
     start = time.time()
     part_files = list(Path(PARTS_DIR).glob("*.parquet"))
@@ -240,6 +246,7 @@ def combine_results():
 
 @app.local_entrypoint()
 def main(full: bool = False):
+    # This is from Lyft Citibike, publicly available data.
     BASE = "https://s3.amazonaws.com/tripdata"
 
     # Annual files 2013–2023
