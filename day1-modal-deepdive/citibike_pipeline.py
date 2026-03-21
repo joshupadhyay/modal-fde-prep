@@ -254,6 +254,9 @@ def main():
     print("=" * 60)
 
     wall_start = time.time()
+    # wild, but Modal has build parallelism into their map() function. 
+    # for each url, there's also a function passed to spin up a new container. 
+    # it's completely abstracted away, that's clean and useful to the user!
     results = list(process_zip.map(urls, order_outputs=False))
     wall_elapsed = time.time() - wall_start
 
